@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Some networks block HTTPS to OK.ru's video CDN (the TLS handshake to *.vkuser.net hangs)
+    while plain HTTP to the same servers works. The app streams OK.ru video over HTTP for these
+    CDN hosts only; everything else stays HTTPS-only.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="true">vkuser.net</domain>
+        <domain includeSubdomains="true">okcdn.ru</domain>
+        <domain includeSubdomains="true">mycdn.me</domain>
+    </domain-config>
+</network-security-config>

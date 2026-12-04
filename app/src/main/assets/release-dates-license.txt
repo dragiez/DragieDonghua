@@ -1,0 +1,1 @@
+Episode calendar data from TVmaze (https://www.tvmaze.com/api), licensed CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/). Adapted for continuous episode numbering and Wednesday/Saturday early-access dates used by this app. Historical early-access dates checked against Lucifer Donghua listings.

@@ -1,6 +1,6 @@
 # Dragie Donghua
 
-An unofficial Android app for following donghua (Chinese animation) with English subtitles. It reads shows, episodes and video servers from [luciferdonghua.in](https://luciferdonghua.in) and plays them in a clean native player, without the site's ads, pop-ups and redirects.
+An unofficial Android app for watching donghua (Chinese animation) with English subtitles. It reads shows, episodes and video servers from [luciferdonghua.in](https://luciferdonghua.in) and plays them in a clean native player, without the site's ads, pop-ups and redirects.
 
 > **Unofficial.** This app isn't affiliated with luciferdonghua.in, TVmaze, or any studio or streaming service. It doesn't host or upload any video; it only reads pages and streams that the site already links to. If the site changes its layout, parts of the app can stop working until the app is updated.
 

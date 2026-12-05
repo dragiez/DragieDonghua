@@ -31,6 +31,7 @@ class ReleaseCalendar(context: Context) {
     }
 
     fun snapshot(series: Series): Map<Int, LocalDate> {
+        if (series.isMovie) return emptyMap()
         val entries = entries(series)
         return entries.keys().asSequence().mapNotNull { number ->
             val key = number.toIntOrNull() ?: return@mapNotNull null
@@ -47,6 +48,7 @@ class ReleaseCalendar(context: Context) {
     }
 
     fun apply(series: Series, episodes: List<Episode>): List<Episode> {
+        if (series.isMovie) return movieReleaseDates(episodes)
         val calendar = entries(series)
         return episodes.map { episode ->
             val number = episode.number.takeWhile(Char::isDigit)
@@ -80,6 +82,7 @@ class ReleaseCalendar(context: Context) {
 
     /** Updates the air dates of a show, using the episodes just read from the site to line up numbering. */
     suspend fun refresh(series: Series, siteEpisodes: List<Episode>) = withContext(Dispatchers.IO) {
+        if (series.isMovie) return@withContext
         try {
             val updated = when (val builtin = series.builtin) {
                 null -> addedShowDates(series, siteEpisodes)
@@ -173,3 +176,8 @@ private val postingDateFormat = DateTimeFormatter.ofPattern("MMMM d, uuuu", Loca
 /** Converts a source posting date such as "November 29, 2026" to ISO format, or "" if unreadable. */
 internal fun postingDate(text: String): String =
     runCatching { LocalDate.parse(text.trim(), postingDateFormat).toString() }.getOrDefault("")
+
+/** Movie pages list full films or named parts, with no TV episode calendar to match against. */
+internal fun movieReleaseDates(episodes: List<Episode>): List<Episode> = episodes.map {
+    it.copy(airDate = postingDate(it.date))
+}

@@ -1,6 +1,7 @@
 package org.dragie.donghua
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -10,6 +11,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -21,6 +25,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -44,13 +49,51 @@ internal fun AddShowScreen(
     source: CatalogSource,
     add: (ShowResult) -> Unit,
     open: (Series) -> Unit,
-    back: () -> Unit
+    back: () -> Unit,
+    dismissRestricted: () -> Unit
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var attempt by remember { mutableIntStateOf(0) }
     var state by remember { mutableStateOf<SearchState>(SearchState.Idle) }
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
+    val links = LocalUriHandler.current
+    var browserError by remember { mutableStateOf(false) }
+    catalog.restrictedAddition?.let { result ->
+        AlertDialog(
+            onDismissRequest = { browserError = false; dismissRestricted() },
+            icon = { Glyph(Mark.Open, Lime, 24.dp) },
+            title = { Text("Watch on the website") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("${result.title} requires premium access on Lucifer Donghua and can’t be added to this app.")
+                    Text("Watch it on the website using your website account.")
+                    if (browserError) Text("Couldn’t open your browser. Please try again.", color = Lime)
+                }
+            },
+            confirmButton = {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Button(
+                        onClick = { browserError = false; dismissRestricted() },
+                        modifier = Modifier.weight(1f).height(48.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, Dim.copy(alpha = .55f)),
+                        colors = ButtonDefaults.buttonColors(containerColor = Ink, contentColor = Paper),
+                        contentPadding = PaddingValues(horizontal = 12.dp)
+                    ) { Text("Close", fontWeight = FontWeight.Bold) }
+                    Action("Watch on website", {
+                        try {
+                            links.openUri("${CatalogSource.ROOT}/anime/${result.slug}/")
+                            browserError = false
+                            dismissRestricted()
+                        } catch (_: Exception) { browserError = true }
+                    }, modifier = Modifier.height(48.dp), icon = Mark.Open)
+                }
+            },
+            containerColor = Panel, titleContentColor = Paper, textContentColor = Dim
+        )
+    }
     LaunchedEffect(Unit) { focus.requestFocus() }
     LaunchedEffect(query, attempt) {
         val text = query.trim()

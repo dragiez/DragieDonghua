@@ -7,6 +7,9 @@ An unofficial Android app for watching donghua (Chinese animation) with English 
 ## Features
 
 - **Your own collection.** Tap **+** on the home screen, search the site, and add any show with one tap. Press and hold a poster to remove a show.
+- **Cached browsing.** Automatic refresh runs only on a fresh launch, at most once every six hours. Switching apps or returning from playback keeps the current content. Use the refresh button whenever you want to check sooner.
+- **Premium titles** are checked before adding. Restricted titles show a popup with a link to their page on the website.
+- **Movies and series** are grouped separately in the collection. Movies support full films and numbered parts, with trailers hidden until the full release.
 - **Collection, Upcoming and History tabs**, with a featured banner and "Continue watching".
 - **Release dates from [TVmaze](https://www.tvmaze.com)**, so an episode only counts as out once it has aired. The app finds each show on TVmaze and lines up the site's episode numbers with TVmaze's by air date. If TVmaze doesn't list a show or a new season yet, it falls back to the site's posting date, and expects the next episode a week after the last.
 - **Preview detection:** a PV or trailer posted ahead of an episode isn't shown as the latest episode.

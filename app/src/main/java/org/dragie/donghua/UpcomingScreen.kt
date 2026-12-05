@@ -90,7 +90,7 @@ internal fun LazyListScope.upcomingEpisodes(
     val schedule = releaseDates.flatMap { (series, dates) ->
         dates.map { (number, date) -> ScheduledEpisode(series, number, date) }
     }
-        .filter { it.series in shows }
+        .filter { it.series in shows && !it.series.isMovie }
     val order = { scheduled: ScheduledEpisode -> shows.indexOf(scheduled.series) }
     val dueToday = schedule.filter { it.date == today }.sortedBy(order)
     val upcoming = schedule.filter { it.date > today && it.date <= today.plusDays(7) }
@@ -135,7 +135,7 @@ internal fun LazyListScope.upcomingEpisodes(
             }
         }
     }
-    val unannounced = shows.filter { series ->
+    val unannounced = shows.filter { series -> !series.isMovie &&
         releaseDates[series].orEmpty().values.none { it > today }
     }
     if (unannounced.isNotEmpty()) {

@@ -143,19 +143,31 @@ internal fun HomeScreen(
                             if (shows.isNotEmpty()) item {
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                     Display("The collection", 33, Modifier.weight(1f))
-                                    Text("${shows.size} series", color = Dim, fontSize = 13.sp)
+                                    Text("${shows.size} titles", color = Dim, fontSize = 13.sp)
                                 }
                                 Text("Press and hold a show to remove it.", color = Dim, fontSize = 12.sp)
                                 Spacer(Modifier.height(14.dp))
-                                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                                    shows.chunked(columns).forEach { row ->
-                                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                            row.forEach { show ->
-                                                PosterCard(show, catalog.episodes[show]?.latestReleased(), Modifier.weight(1f),
-                                                    hold = { removing = show }) { open(show, null) }
-                                            }
-                                            repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                            }
+                            for ((movie, category) in listOf(false to "SERIES", true to "MOVIES")) {
+                                val titles = shows.filter { it.isMovie == movie }
+                                if (titles.isEmpty()) continue
+                                item(key = "category-$category") {
+                                    Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically) {
+                                        Label(category, Lime)
+                                        Spacer(Modifier.width(10.dp))
+                                        Text("${titles.size}", color = Dim, fontSize = 12.sp)
+                                        Spacer(Modifier.width(12.dp))
+                                        HorizontalDivider(Modifier.weight(1f), color = Edge)
+                                    }
+                                }
+                                items(titles.chunked(columns), key = { row -> "$category-${row.first().key}" }) { row ->
+                                    Row(Modifier.padding(bottom = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        row.forEach { show ->
+                                            PosterCard(show, catalog.episodes[show]?.latestReleased(), Modifier.weight(1f),
+                                                hold = { removing = show }) { open(show, null) }
                                         }
+                                        repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                                     }
                                 }
                             }
@@ -193,7 +205,7 @@ internal fun CatalogStatus(
     val failed = catalog.failedSeries.intersect(scope)
     val checked = scope.minOfOrNull { catalog.lastChecked[it] ?: 0 } ?: 0L
     val label = when {
-        catalog.refreshing -> "Checking for new episodes…"
+        catalog.refreshing -> "Checking for updates…"
         failed.isNotEmpty() -> "Couldn’t update " + failed.joinToString { it.title }
         checked == 0L -> "Episode list hasn’t been checked yet"
         else -> "Checked " + DateTimeFormatter.ofPattern("MMM d, h:mm a", Locale.US)
@@ -207,8 +219,8 @@ internal fun CatalogStatus(
             Text("Retry", color = Lime, fontSize = 12.sp)
         }
     }
-        Text("Episode dates · TVmaze", Modifier.padding(top = 3.dp, bottom = 5.dp)
-            .clickable { runCatching { links.openUri("https://www.tvmaze.com") } },
+        Text(if (series?.isMovie == true) "Listed dates · Lucifer Donghua" else "Episode dates · TVmaze", Modifier.padding(top = 3.dp, bottom = 5.dp)
+            .clickable { runCatching { links.openUri(if (series?.isMovie == true) CatalogSource.ROOT else "https://www.tvmaze.com") } },
             color = Dim, fontSize = 10.sp)
     }
 }
@@ -237,8 +249,8 @@ private fun Featured(series: Series, episode: Episode?, height: androidx.compose
                 color = Paper.copy(alpha = .82f), fontSize = 13.sp)
             Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Action(if (episode == null) "Episodes" else "Watch latest", onWatch)
-                if (episode != null) TextButton(onDetails) { Text("Episodes", color = Paper, fontWeight = FontWeight.Bold) }
+                Action(if (series.isMovie) { if (episode == null) "Details" else "Watch movie" } else if (episode == null) "Episodes" else "Watch latest", onWatch)
+                if (episode != null) TextButton(onDetails) { Text(if (series.isMovie) "Details" else "Episodes", color = Paper, fontWeight = FontWeight.Bold) }
             }
         }
     }
@@ -256,7 +268,7 @@ private fun PosterCard(series: Series, latest: Episode?, modifier: Modifier = Mo
         Spacer(Modifier.height(7.dp))
         Text(series.title, color = Paper, fontWeight = FontWeight.Bold, fontSize = 14.sp,
             lineHeight = 17.sp, minLines = 2, maxLines = 3, overflow = TextOverflow.Ellipsis)
-        Text(listOfNotNull(series.season?.let { "Season $it" }, latest?.label).joinToString(" · "),
+        Text(listOfNotNull(if (series.isMovie) "Movie" else series.season?.let { "Season $it" }, latest?.label).joinToString(" · "),
             color = Dim, fontSize = 12.sp, maxLines = 1)
     }
 }
@@ -346,7 +358,10 @@ internal fun SeriesScreen(
     val visible = remember(episodes, search, oldest) {
         val input = search.trim()
         val matching = if (input.isBlank()) episodes else episodes.filter { episode ->
-            if (input.all(Char::isDigit)) episode.number.startsWith(input)
+            if (input.all(Char::isDigit)) {
+                if (series.isMovie) Regex("""\d+""").find(episode.number)?.value?.startsWith(input) == true
+                else episode.number.startsWith(input)
+            }
             else episode.label.contains(input, true) || episode.title.contains(input, true)
         }
         if (oldest) matching.asReversed() else matching
@@ -374,7 +389,7 @@ internal fun SeriesScreen(
                             Spacer(Modifier.height(5.dp))
                             Display(series.title, if (series.title.length > 24) 34 else 43)
                             Spacer(Modifier.height(6.dp))
-                            Text(listOfNotNull(series.season?.let { "Season $it" }, series.year?.toString(), series.genre, "English sub")
+                            Text(listOfNotNull(if (series.isMovie) "Movie" else series.season?.let { "Season $it" }, series.year?.toString(), series.genre, "English sub")
                                 .joinToString("  ·  "), color = Dim, fontSize = 13.sp)
                         }
                     }
@@ -387,6 +402,7 @@ internal fun SeriesScreen(
                     if (target != null) {
                         Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                             val actionLabel = when {
+                                resume != null && series.isMovie -> "Resume movie"
                                 resume != null -> "Resume ep. ${resume.number}"
                                 series.season != null -> "First available"
                                 else -> "Start watching"
@@ -400,19 +416,19 @@ internal fun SeriesScreen(
                     }
                     Spacer(Modifier.height(20.dp))
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Display("Episodes", 35, Modifier.weight(1f))
-                        TextButton(onClick = { oldest = !oldest }) {
+                        Display(if (series.isMovie) "Watch movie" else "Episodes", 35, Modifier.weight(1f))
+                        if (episodes.size > 1) TextButton(onClick = { oldest = !oldest }) {
                             Glyph(Mark.Sort, Dim, 18.dp)
                             Spacer(Modifier.width(6.dp))
                             Text(if (oldest) "Oldest first" else "Newest first", color = Dim)
                         }
                     }
-                    OutlinedTextField(search, { search = it }, Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    if (!series.isMovie || episodes.size > 1) OutlinedTextField(search, { search = it }, Modifier.fillMaxWidth().padding(vertical = 8.dp),
                         leadingIcon = { Glyph(Mark.Search, Dim, 19.dp) },
                         trailingIcon = if (search.isNotEmpty()) { { RoundAction(Mark.Close, "Clear search", { search = "" }) } } else null,
-                        placeholder = { Text("Find an episode", color = Dim) }, singleLine = true,
+                        placeholder = { Text(if (series.isMovie) "Find a part" else "Find an episode", color = Dim) }, singleLine = true,
                         shape = RoundedCornerShape(12.dp))
-                    if (visible.isEmpty()) Text("No episodes found.", color = Dim, modifier = Modifier.padding(vertical = 14.dp))
+                    if (visible.isEmpty()) Text(if (series.isMovie) "No released movie available yet." else "No episodes found.", color = Dim, modifier = Modifier.padding(vertical = 14.dp))
                 }
             }
             items(visible, key = { it.url }) { episode ->

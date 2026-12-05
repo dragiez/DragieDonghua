@@ -4,6 +4,8 @@ import org.json.JSONObject
 import java.time.LocalDate
 import kotlin.math.abs
 
+enum class ContentType { SERIES, MOVIE }
+
 /** A show in the user's collection: one of the bundled shows, or one added from the site's search. */
 class Series(
     val key: String,
@@ -22,11 +24,16 @@ class Series(
     val tvmazeChecked: Boolean = false,
     /** Episode post slug prefix, used when the series page's episode list is empty. */
     val episodeSlug: String? = null,
-    val searchQuery: String? = null
+    val searchQuery: String? = null,
+    val contentType: ContentType? = null
 ) {
     val url get() = "${CatalogSource.ROOT}/anime/$slug/"
 
     val builtin get() = Builtin.entries.firstOrNull { it.key == key }
+
+    // Old collections did not save the site's type. Recognise movie markers until refreshed.
+    val isMovie get() = contentType == ContentType.MOVIE || (contentType == null &&
+        Regex("""\bmovie\b""", RegexOption.IGNORE_CASE).containsMatchIn("$slug $title $originalTitle"))
 
     /** Display title split over two lines for the featured banner. */
     val bannerTitle get() = builtin?.banner ?: title.uppercase(java.util.Locale.US).let { upper ->
@@ -41,10 +48,13 @@ class Series(
     val usesPostingDates get() = builtin == null || builtin == Builtin.MARTIAL
 
     fun withTvmaze(id: Int?) = Series(key, slug, title, originalTitle, year, genre, synopsis, season,
-        posterUrl, backdropUrl, id, true, episodeSlug, searchQuery)
+        posterUrl, backdropUrl, id, true, episodeSlug, searchQuery, contentType)
 
     fun withArt(poster: String?, backdrop: String?) = Series(key, slug, title, originalTitle, year, genre, synopsis, season,
-        poster, backdrop, tvmazeId, tvmazeChecked, episodeSlug, searchQuery)
+        poster, backdrop, tvmazeId, tvmazeChecked, episodeSlug, searchQuery, contentType)
+
+    fun withType(type: ContentType) = Series(key, slug, title, originalTitle, year, genre, synopsis, season,
+        posterUrl, backdropUrl, tvmazeId, tvmazeChecked, episodeSlug, searchQuery, type)
 
     override fun equals(other: Any?) = other is Series && other.key == key
     override fun hashCode() = key.hashCode()
@@ -61,6 +71,7 @@ class Series(
         put("tvmazeChecked", tvmazeChecked)
         episodeSlug?.let { put("episodeSlug", it) }
         searchQuery?.let { put("searchQuery", it) }
+        contentType?.let { put("contentType", it.name) }
     }
 
     companion object {
@@ -71,7 +82,8 @@ class Series(
                 json.getString("key"), json.getString("slug"), json.getString("title"),
                 json.optString("originalTitle"), number("year"), json.optString("genre"), json.optString("synopsis"),
                 number("season"), text("posterUrl"), text("backdropUrl"), number("tvmazeId"),
-                json.optBoolean("tvmazeChecked"), text("episodeSlug"), text("searchQuery")
+                json.optBoolean("tvmazeChecked"), text("episodeSlug"), text("searchQuery"),
+                text("contentType")?.let { runCatching { ContentType.valueOf(it) }.getOrNull() }
             )
         }
     }

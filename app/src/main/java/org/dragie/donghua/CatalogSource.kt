@@ -42,17 +42,12 @@ data class VideoSource(
     val alternates: List<String> = emptyList()
 )
 
+internal class PremiumAccessRequired : IOException("This title requires premium access on the source website.")
+
 class CatalogSource(private val calendar: ReleaseCalendar) {
     suspend fun episodes(series: Series, known: List<Episode> = emptyList()): List<Episode> = withContext(Dispatchers.IO) {
         val page = freshPage(series.url)
-        val rows = page.select(".eplister li a[href]")
-        val listed = rows.mapNotNull { row ->
-            val number = cleanNumber(row.selectFirst(".epl-num")?.text().orEmpty())
-            val title = row.selectFirst(".epl-title")?.text().orEmpty()
-            val url = row.absUrl("href")
-            if (number.isBlank() || !url.hasHost(SITE_HOST)) return@mapNotNull null
-            Episode(number, title, url, row.selectFirst(".epl-date")?.text().orEmpty())
-        }.distinctBy { it.url }
+        val listed = listedEpisodes(page, series.isMovie)
         // The series page's episode list is a cache that is sometimes empty for new seasons.
         // Every episode page also carries the full list, so fall back to one of those.
         val episodes = listed.ifEmpty { sideList(series, known) }
@@ -81,7 +76,7 @@ class CatalogSource(private val calendar: ReleaseCalendar) {
 
     fun releaseDates(series: Series) = calendar.snapshot(series)
 
-    /** Searches the site for shows; returns only series pages, not single episodes. */
+    /** Searches the site's title pages (series and movies), excluding individual posts. */
     suspend fun search(query: String): List<ShowResult> = withContext(Dispatchers.IO) {
         val page = connection("$ROOT/", "$ROOT/").data("s", query.trim()).timeout(20_000).get()
         page.select(".listupd article.bs").mapNotNull { card ->
@@ -111,10 +106,15 @@ class CatalogSource(private val calendar: ReleaseCalendar) {
         return image(".thumb img") to image(".bigcover img, .bigcover .ime img")
     }
 
+    suspend fun contentType(series: Series): ContentType = withContext(Dispatchers.IO) {
+        pageContentType(freshPage(series.url))
+    }
+
     /** Reads a show's page and builds the record the app keeps for it. */
     suspend fun details(result: ShowResult): Series = withContext(Dispatchers.IO) {
-        Builtin.bySlug(result.slug)?.let { return@withContext it.series }
         val page = freshPage("$ROOT/anime/${result.slug}/")
+        requirePublicTitle(page, ::freshPage)
+        Builtin.bySlug(result.slug)?.let { return@withContext it.series }
         val parsed = parseShowTitle(page.selectFirst("h1.entry-title")?.text()?.ifBlank { null } ?: result.title)
         val original = parsed.original.ifBlank {
             page.selectFirst("span.alter")?.text().orEmpty().split(',').firstOrNull().orEmpty().trim()
@@ -130,7 +130,8 @@ class CatalogSource(private val calendar: ReleaseCalendar) {
             key = "site-${result.slug}", slug = result.slug, title = parsed.title, originalTitle = original,
             year = year, genre = page.select(".genxed a").firstOrNull()?.text().orEmpty().ifBlank { "Donghua" },
             synopsis = synopsis, season = parsed.season,
-            posterUrl = secureUrl(poster), backdropUrl = secureUrl(cover) ?: secureUrl(poster)
+            posterUrl = secureUrl(poster), backdropUrl = secureUrl(cover) ?: secureUrl(poster),
+            contentType = pageContentType(page)
         )
     }
 
@@ -179,6 +180,7 @@ class CatalogSource(private val calendar: ReleaseCalendar) {
 
     suspend fun servers(episode: Episode): List<Server> = withContext(Dispatchers.IO) {
         val page = freshPage(episode.url)
+        requirePublicPage(page)
         // Some pages repeat the mirror selector; duplicates are removed below.
         val options = page.select("select.mirror option[value]").mapNotNull { option ->
             val value = option.attr("value").trim()
@@ -400,6 +402,54 @@ class CatalogSource(private val calendar: ReleaseCalendar) {
         const val ROOT = "https://$SITE_HOST"
         const val USER_AGENT = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Mobile Safari/537.36"
         const val DESKTOP_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36"
+    }
+}
+
+internal fun listedEpisodes(page: Document, movie: Boolean): List<Episode> {
+    val rows = page.select(".eplister li a[href]")
+    return rows.mapNotNull { row ->
+        val raw = cleanNumber(row.selectFirst(".epl-num")?.text().orEmpty())
+        val number = when {
+            movie && (raw.isBlank() || raw.equals("Movie", true) || raw.equals("Full movie", true)) -> "Full movie"
+            movie && rows.size == 1 && raw.all(Char::isDigit) -> "Full movie"
+            movie && raw.all(Char::isDigit) -> "PT-$raw"
+            else -> raw
+        }
+        val url = row.absUrl("href")
+        val host = runCatching { URI(url).host }.getOrNull()
+        if (number.isBlank() || !host.equals(CatalogSource.SITE_HOST, true)) return@mapNotNull null
+        Episode(number, row.selectFirst(".epl-title")?.text().orEmpty(), url,
+            row.selectFirst(".epl-date")?.text().orEmpty())
+    }.distinctBy { it.url }
+}
+
+internal fun pageContentType(page: Document): ContentType {
+    val type = page.select(".spe span").firstOrNull {
+        it.selectFirst("b")?.text()?.trim()?.equals("Type:", true) == true
+    }?.text()?.substringAfter(':')?.trim()
+    return if (type.equals("Movie", true)) ContentType.MOVIE else ContentType.SERIES
+}
+
+internal fun requirePublicPage(page: Document) {
+    if (page.getElementById("luciferGate") != null) throw PremiumAccessRequired()
+}
+
+/** A title's information page may be public while its watch pages are premium-only. */
+internal suspend fun requirePublicTitle(page: Document, load: suspend (String) -> Document) {
+    requirePublicPage(page)
+    val movie = pageContentType(page) == ContentType.MOVIE
+    val entries = listedEpisodes(page, movie).filterNot { it.isPreview }
+    val links = if (entries.isNotEmpty()) {
+        // Check every movie part; for a series check the current and first available episodes.
+        (if (movie) entries else listOf(entries.first(), entries.last())).map { it.url }
+    } else {
+        page.select(".lastend a[href]").map { it.absUrl("href") }.filter { link ->
+            runCatching { URI(link).let { it.host == CatalogSource.SITE_HOST && !it.path.startsWith("/anime/") } }
+                .getOrDefault(false)
+        }
+    }
+    coroutineScope {
+        links.distinct().map { link -> async { requirePublicPage(load(link)) } }.awaitAll()
     }
 }
 

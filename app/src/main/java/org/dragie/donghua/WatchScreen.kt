@@ -73,6 +73,7 @@ internal fun WatchScreen(
     var failed by remember { mutableStateOf(emptySet<Server>()) }
     var pending by remember { mutableStateOf(true) }
     var listError by remember { mutableStateOf(false) }
+    var premiumRequired by remember { mutableStateOf(false) }
     var active by remember { mutableStateOf(false) }
     var preview by remember { mutableStateOf(!episode.isReleased()) }
     var autoFallback by remember { mutableStateOf(true) }
@@ -221,6 +222,7 @@ internal fun WatchScreen(
     LaunchedEffect(listAttempt) {
         pending = true
         listError = false
+        premiumRequired = false
         try {
             servers = model.source.servers(episode)
             val preferred = model.library.preferredServer()
@@ -229,6 +231,7 @@ internal fun WatchScreen(
             if (error is CancellationException) throw error
             Log.w("DragiePlayback", "Episode has no available server list", error)
             listError = true
+            premiumRequired = error is PremiumAccessRequired
             pending = false
         }
     }
@@ -327,7 +330,7 @@ internal fun WatchScreen(
                 }
             }
             val frame = if (fullscreen) Modifier.fillMaxSize() else Modifier.fillMaxWidth().aspectRatio(16 / 9f)
-            VideoPane(player, series, episode, pending, error, listError, current, externalError, frame, fullscreen,
+            VideoPane(player, series, episode, pending, error, listError, premiumRequired, current, externalError, frame, fullscreen,
                 toggleFullscreen = { fullscreen = !fullscreen },
                 retry = { if (listError) listAttempt++ else current?.let { select(it) } }, openHost = ::openHost)
 
@@ -342,7 +345,7 @@ internal fun WatchScreen(
                             Spacer(Modifier.height(15.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                                 if (previous != null) Action("Previous", { play(previous) }, icon = Mark.Back, bright = false)
-                                if (upcoming != null) Action("Next episode", { play(upcoming) }, icon = Mark.Next)
+                                if (upcoming != null) Action(if (series.isMovie) "Next part" else "Next episode", { play(upcoming) }, icon = Mark.Next)
                             }
                             Spacer(Modifier.height(16.dp))
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -395,7 +398,7 @@ private fun Server.mediaHeaders(): Map<String, String> {
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
 private fun VideoPane(
-    player: ExoPlayer, series: Series, episode: Episode, pending: Boolean, error: Boolean, listError: Boolean,
+    player: ExoPlayer, series: Series, episode: Episode, pending: Boolean, error: Boolean, listError: Boolean, premiumRequired: Boolean,
     server: Server?, externalError: Boolean, modifier: Modifier, fullscreen: Boolean, toggleFullscreen: () -> Unit,
     retry: () -> Unit, openHost: () -> Unit
 ) {
@@ -426,8 +429,9 @@ private fun VideoPane(
                     Spacer(Modifier.height(12.dp))
                     Text(server?.host?.let { "Connecting to $it…" } ?: "Finding servers…", color = Paper)
                 } else {
-                    Text(if (listError) "Couldn’t load servers" else "This stream is unavailable",
+                    Text(if (premiumRequired) "Premium access required" else if (listError) "Couldn’t load servers" else "This stream is unavailable",
                         color = Paper, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                    if (premiumRequired) Text("This title is restricted by the source website.", color = Dim, fontSize = 12.sp)
                     if (externalError) Text("No browser is available.", color = Dim, fontSize = 12.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (listError) Action("Retry", retry, icon = Mark.Refresh)

@@ -3,7 +3,6 @@ package org.dragie.donghua
 import android.content.Context
 import android.content.SharedPreferences
 import android.util.Log
-import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
@@ -19,7 +18,9 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 data class Episode(val number: String, val title: String, val url: String, val date: String, val airDate: String = "", val confirmedPreview: Boolean = false) {
-    val label get() = if (number.firstOrNull()?.isDigit() == true) "Episode $number" else number
+    val label get() = Regex("""^(?:pt|part)\s*[-–:]?\s*(\d+)$""", RegexOption.IGNORE_CASE)
+        .matchEntire(number)?.let { "Part ${it.groupValues[1].toInt()}" }
+        ?: if (number.firstOrNull()?.isDigit() == true) "Episode $number" else number
     val releaseDate: LocalDate? get() = runCatching { LocalDate.parse(airDate) }.getOrNull()
     val released get() = releaseDate?.format(displayDate) ?: "Release date unconfirmed"
     val isPreview get() = confirmedPreview || Regex("""\b(pv|preview|trailer)\b""", RegexOption.IGNORE_CASE)
@@ -124,6 +125,14 @@ class Library(context: Context) {
 
     val lastChecked = initialShows.associateWith { prefs.getLong("${it.key}_checked", 0) }
 
+    // Existing installs already have saved check times; reuse those on the first upgrade.
+    val lastRefreshAttemptAt: Long
+        get() = settings.getLong("catalog_refresh_attempt_at", lastChecked.values.minOrNull() ?: 0L)
+
+    fun recordRefreshAttempt(at: Long) {
+        settings.edit().putLong("catalog_refresh_attempt_at", at).apply()
+    }
+
     fun save(series: Series, episodes: List<Episode>, checkedAt: Long) {
         prefs.edit().putString(series.key, episodes.encode())
             .putLong("${series.key}_checked", checkedAt).apply()
@@ -166,6 +175,7 @@ data class Catalog(
     val releaseDates: Map<Series, Map<Int, LocalDate>> = emptyMap(),
     /** Search results being added, by show slug. */
     val adding: Map<String, AddState> = emptyMap(),
+    val restrictedAddition: ShowResult? = null,
     /** Bumped when a show's details change, since shows compare equal by key alone. */
     val revision: Int = 0
 )
@@ -176,16 +186,15 @@ class CatalogModel(val library: Library, val source: CatalogSource) : ViewModel(
         lastChecked = library.lastChecked, releaseDates = library.releaseDates
     ))
     val catalog = mutable.asStateFlow()
-    private var lastAttempt = Long.MIN_VALUE
-
-    fun refreshIfDue() {
-        val interval = if (mutable.value.failedSeries.isEmpty()) 5 * 60_000 else 30_000
-        if (lastAttempt == Long.MIN_VALUE || SystemClock.elapsedRealtime() - lastAttempt >= interval) refresh()
+    init {
+        // The ViewModel survives resumes and configuration changes. Only a new session checks this gate.
+        if (isLaunchRefreshDue(library.lastRefreshAttemptAt, System.currentTimeMillis())) refresh()
     }
 
     fun refresh() {
         if (mutable.value.refreshing) return
-        lastAttempt = SystemClock.elapsedRealtime()
+        // Persist attempts as well as successes so failures cannot create an automatic retry loop.
+        library.recordRefreshAttempt(System.currentTimeMillis())
         mutable.update { it.copy(refreshing = true) }
         viewModelScope.launch {
             try {
@@ -201,7 +210,16 @@ class CatalogModel(val library: Library, val source: CatalogSource) : ViewModel(
     private suspend fun refreshShow(initial: Series) {
         var series = initial
         try {
-            if (series.builtin == null && !series.tvmazeChecked) {
+            if (series.builtin == null && series.contentType == null) {
+                try {
+                    series = series.withType(source.contentType(series))
+                    replaceShow(series)
+                } catch (error: Exception) {
+                    if (error is CancellationException) throw error
+                    Log.w("DragieCatalog", "Content type lookup failed for ${series.key}", error)
+                }
+            }
+            if (!series.isMovie && series.builtin == null && !series.tvmazeChecked) {
                 series = findTvmaze(series)
             }
             if (series.posterUrl == null) series = findArtwork(series)
@@ -283,6 +301,10 @@ class CatalogModel(val library: Library, val source: CatalogSource) : ViewModel(
                 source.details(result)
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
+                if (error is PremiumAccessRequired) {
+                    mutable.update { it.copy(adding = it.adding - result.slug, restrictedAddition = result) }
+                    return@launch
+                }
                 Log.w("DragieCatalog", "Could not add ${result.slug}", error)
                 mutable.update { it.copy(adding = it.adding + (result.slug to AddState.Failed)) }
                 return@launch
@@ -299,6 +321,10 @@ class CatalogModel(val library: Library, val source: CatalogSource) : ViewModel(
             library.saveShows(mutable.value.shows)
             refreshShow(series)
         }
+    }
+
+    fun dismissRestrictedAddition() {
+        mutable.update { it.copy(restrictedAddition = null) }
     }
 
     fun remove(series: Series) {

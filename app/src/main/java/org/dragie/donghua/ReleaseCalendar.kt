@@ -20,8 +20,8 @@ class ReleaseCalendar(context: Context) {
 
     private fun entries(series: Series): JSONObject = synchronized(dates) {
         dates.getOrPut(series.key) {
-            runCatching { JSONObject(prefs.getString(series.key, null)) }
-                .getOrElse { bundled.optJSONObject(series.key) ?: JSONObject() }
+            runCatching { prefs.getString(series.key, null)?.let(::JSONObject) }.getOrNull()
+                ?: bundled.optJSONObject(series.key) ?: JSONObject()
         }
     }
 
@@ -47,17 +47,17 @@ class ReleaseCalendar(context: Context) {
         prefs.edit().remove(series.key).apply()
     }
 
-    fun apply(series: Series, episodes: List<Episode>): List<Episode> {
+    fun apply(series: Series, episodes: List<Episode>, fromCache: Boolean = false): List<Episode> {
         if (series.isMovie) return movieReleaseDates(episodes)
         val calendar = entries(series)
         return episodes.map { episode ->
             val number = episode.number.takeWhile(Char::isDigit)
-            // TVmaze often lists a new season late; fall back to the source's posting date for those shows.
-            val date = calendar.optString(number).ifBlank {
-                if (series.usesPostingDates && number.isNotEmpty()) postingDate(episode.date) else ""
+            val scheduled = calendar.optString(number).ifBlank {
+                bundled.optJSONObject(series.key)?.optString(number).orEmpty()
             }
-            episode.copy(airDate = date, confirmedPreview = episode.confirmedPreview ||
-                runCatching { LocalDate.parse(date).isAfter(LocalDate.now()) }.getOrDefault(false))
+            // An undated entry in the cache may still be awaiting player verification.
+            if (fromCache) episode.copy(airDate = scheduled.ifBlank { episode.airDate })
+            else dateEpisode(episode, scheduled)
         }
     }
 
@@ -88,7 +88,7 @@ class ReleaseCalendar(context: Context) {
                 null -> addedShowDates(series, siteEpisodes)
                 else -> builtinDates(builtin, series.tvmazeId ?: return@withContext)
             }
-            if (updated.length() > 0) store(series, updated)
+            if (updated.length() > 0 || series.builtin == null) store(series, updated)
         } catch (error: Exception) {
             if (error is CancellationException) throw error
             Log.w("DragieCalendar", "Using saved release dates for ${series.key}", error)
@@ -101,7 +101,7 @@ class ReleaseCalendar(context: Context) {
     )
 
     private fun addedShowDates(series: Series, siteEpisodes: List<Episode>): JSONObject {
-        val latest = siteEpisodes.firstNotNullOfOrNull { episode ->
+        val latest = mergeEpisodes(emptyList(), siteEpisodes).firstNotNullOfOrNull { episode ->
             val number = episode.number.toIntOrNull() ?: return@firstNotNullOfOrNull null
             if (episode.isPreview) return@firstNotNullOfOrNull null
             runCatching { LocalDate.parse(postingDate(episode.date)) }.getOrNull()?.let { number to it }
@@ -115,34 +115,29 @@ class ReleaseCalendar(context: Context) {
                         runCatching { LocalDate.parse(item.optString("airdate")) }.getOrNull())
                 }
             alignReleaseDates(tv, latest, series.season)
-        }.orEmpty().toMutableMap()
-        // No announced date: donghua usually air weekly, so expect the next one a week after the last.
-        val today = LocalDate.now()
-        if (latest != null && aligned.values.none { it > today }) {
-            val (number, posted) = latest
-            if (posted >= today.minusDays(21)) {
-                var next = posted.plusDays(7)
-                while (next < today) next = next.plusDays(7)
-                aligned[number + 1] = next
-            }
-        }
+        }.orEmpty()
         return JSONObject().apply { for ((number, date) in aligned) put(number.toString(), date.toString()) }
     }
 
     private fun builtinDates(series: Builtin, id: Int): JSONObject {
         val entries = tvmaze(id)
         val updated = JSONObject()
+        val seasonLengths = mutableMapOf<Int, Int>()
         for (index in 0 until entries.length()) {
             val item = entries.getJSONObject(index)
             val season = item.optInt("season")
             val wanted = when (series) {
-                Builtin.TIMESCAPE -> season == 1 || season == 2
                 Builtin.MARTIAL -> season == 7
-                else -> season == 1
+                else -> season > 0 && item.optString("type", "regular") == "regular"
             }
             if (!wanted) continue
             if (item.isNull("number")) continue
-            val number = item.getInt("number") + if (series == Builtin.TIMESCAPE && season == 2) 26 else 0
+            val inSeason = item.getInt("number")
+            // TVmaze returns episodes in airing order and restarts numbering each season.
+            val number = if (series != Builtin.MARTIAL) {
+                seasonLengths[season] = maxOf(seasonLengths[season] ?: 0, inSeason)
+                continuousNumber(seasonLengths, season, inSeason)
+            } else inSeason
             var date = runCatching { LocalDate.parse(item.optString("airdate")) }.getOrNull() ?: continue
             // These shows have a one-day early-access release, as used by the streaming source.
             if ((series == Builtin.WALKER && number >= 3) || (series == Builtin.TIMESCAPE && number >= 12)) {
@@ -169,7 +164,34 @@ class ReleaseCalendar(context: Context) {
     }
 }
 
+internal fun continuousNumber(lengths: Map<Int, Int>, season: Int, number: Int): Int =
+    number + lengths.entries.sumOf { (previous, length) -> if (previous < season) length else 0 }
+
+internal fun dateEpisode(episode: Episode, calendarDate: String): Episode {
+    val date = calendarDate.ifBlank {
+        if (episode.number.firstOrNull()?.isDigit() == true) postingDate(episode.date) else ""
+    }
+    return episode.copy(airDate = date)
+}
+
 private fun normalized(text: String) = text.lowercase(Locale.US).filter(Char::isLetterOrDigit)
+
+/** Estimates belong in Upcoming only. They must never determine whether a video is released. */
+internal fun upcomingDates(
+    series: Series, calendar: Map<Int, LocalDate>, episodes: List<Episode>, today: LocalDate
+): Map<Int, LocalDate> {
+    val dates = calendar.toMutableMap()
+    val latest = episodes.firstOrNull { it.number.toIntOrNull() != null && it.isReleased(today) } ?: return dates
+    val number = latest.number.toInt()
+    val released = latest.releaseDate ?: return dates
+    dates[number] = released
+    if (series.builtin == null && dates.values.none { it > today } && released >= today.minusDays(21)) {
+        var next = released.plusDays(7)
+        while (next < today) next = next.plusDays(7)
+        dates.putIfAbsent(number + 1, next)
+    }
+    return dates
+}
 
 private val postingDateFormat = DateTimeFormatter.ofPattern("MMMM d, uuuu", Locale.US)
 

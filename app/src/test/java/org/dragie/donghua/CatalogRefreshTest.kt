@@ -3,8 +3,92 @@ package org.dragie.donghua
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.jsoup.Jsoup
+import kotlinx.coroutines.runBlocking
+import java.time.LocalDate
 
 class CatalogRefreshTest {
+    @Test
+    fun timescapeContinuesWhenTheCalendarStopsAt52() {
+        val page = Jsoup.parse("""
+            <div class="eplister"><ul><li><a href="/beyond-the-timescape-episode-53-lucifer-donghua/">
+            <div class="epl-num">53 [4K]</div><div class="epl-title">Beyond the Timescape Episode 53 English Sub</div>
+            <div class="epl-date">December 19, 2026</div></a></li></ul></div>
+        """, CatalogSource.ROOT)
+        val current = dateEpisode(listedEpisodes(page, false).single(), "")
+        val previous = episode("52").copy(airDate = "2026-12-12")
+        val cached = current.copy(airDate = "")
+        val merged = mergeEpisodes(listOf(cached, previous), listOf(current))
+        val today = LocalDate.of(2026, 12, 19)
+        assertEquals("53", merged.latestReleased(today)?.number)
+        assertEquals(today, dateEpisode(cached, "").releaseDate)
+        assertEquals("52", merged.latestReleased(today.minusDays(1))?.number)
+        assertTrue(!dateEpisode(current.copy(title = "Episode 53 PV"), "").isReleased(today))
+        assertTrue(!dateEpisode(current.copy(confirmedPreview = true), "").isReleased(today))
+        assertTrue(!dateEpisode(current.copy(date = "unknown"), "").isReleased(today))
+        assertTrue(!dateEpisode(current, "2026-12-26").isReleased(today))
+    }
+
+    @Test
+    fun newestPlayerIsCheckedByNumberAndRecheckedWhenTheFullEpisodeArrives() = runBlocking {
+        val today = LocalDate.of(2026, 12, 19)
+        val listed = listOf("17", "18", "16").map { dateEpisode(episode(it), "") }
+        val checked = mutableListOf<String>()
+        val first = verifyLatest(listed, emptyList(), emptyMap(), false, today) {
+            checked.add(it.number)
+            if (it.number == "18") PlayerStatus.PREVIEW else PlayerStatus.FULL
+        }
+        assertEquals(listOf("18", "17"), checked)
+        assertEquals("17", first.latestReleased(today)?.number)
+        val next = verifyLatest(listed, first, emptyMap(), false, today) { PlayerStatus.FULL }
+        assertEquals("18", next.latestReleased(today)?.number)
+    }
+
+    @Test
+    fun aMissingCalendarDateRequiresAFullPlayerForNewReleases() = runBlocking {
+        val latest = dateEpisode(episode("172"), "")
+        val today = LocalDate.of(2026, 12, 19)
+        val hidden = verifyLatest(listOf(latest), emptyList(), emptyMap(), false, today) { PlayerStatus.UNKNOWN }
+        assertEquals(null, hidden.latestReleased(today))
+        val verified = verifyLatest(listOf(latest), hidden, emptyMap(), false, today) { PlayerStatus.FULL }
+        assertEquals("172", verified.latestReleased(today)?.number)
+        assertEquals(verified, verifyLatest(listOf(latest), verified, emptyMap(), false, today) { PlayerStatus.UNKNOWN })
+    }
+
+    @Test
+    fun upcomingEstimatesCannotBlockEarlyReleasesOrPromotePreviews() = runBlocking {
+        val show = Series("custom", "custom", "Custom", "", null, "", "")
+        val today = LocalDate.of(2026, 12, 19)
+        val last = episode("9").copy(airDate = "2026-12-14")
+        assertEquals(today.plusDays(2), upcomingDates(show, emptyMap(), listOf(last), today)[10])
+        val posted = episode("10", date = "December 19, 2026")
+        val early = dateEpisode(posted, "")
+        val released = verifyLatest(listOf(early), emptyList(), emptyMap(), false, today) { PlayerStatus.FULL }
+        assertEquals(today, released.latestReleased(today)?.releaseDate)
+        val future = dateEpisode(posted, "2026-12-21")
+        val pending = verifyLatest(listOf(future), emptyList(), emptyMap(), false, today) { error("Too early") }
+        assertEquals(null, pending.latestReleased(today.plusDays(2)))
+    }
+
+    @Test
+    fun timescapeSeasonNumbersContinueAcrossCalendarBoundaries() {
+        val seasons = mapOf(1 to 26, 2 to 26, 3 to 24)
+        assertEquals(52, continuousNumber(seasons, 2, 26))
+        assertEquals(53, continuousNumber(seasons, 3, 1))
+        assertEquals(77, continuousNumber(seasons, 4, 1))
+    }
+
+    @Test
+    fun playerMetadataDistinguishesTheFullEpisodeFromAPreview() {
+        fun player(duration: String, name: String = "BTT EP 53 ENGUSB + MULTI CC [4K]") =
+            Jsoup.parse("""<div id="pembed"><meta itemprop="duration" content="$duration">
+                <meta itemprop="name" content="$name"><meta itemprop="embedUrl" content="https://example.org/player"></div>""")
+        assertEquals(PlayerStatus.FULL, playerStatus(player("P1023S")))
+        assertEquals(PlayerStatus.PREVIEW, playerStatus(player("P63S")))
+        assertEquals(PlayerStatus.PREVIEW, playerStatus(player("PT1M20S")))
+        assertEquals(PlayerStatus.PREVIEW, playerStatus(player("PT3M", "Episode 54 Trailer")))
+    }
+
     @Test
     fun renegadePostingDatesCannotPromoteNextWeeksPreviewToLatest() {
         val latest = Episode("168", "Episode 168",

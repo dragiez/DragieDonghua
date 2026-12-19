@@ -44,9 +44,6 @@ class Series(
         }
     }
 
-    /** Shows whose newest episodes are often missing from TVmaze, so the site's posting date fills in. */
-    val usesPostingDates get() = builtin == null || builtin == Builtin.MARTIAL
-
     fun withTvmaze(id: Int?) = Series(key, slug, title, originalTitle, year, genre, synopsis, season,
         posterUrl, backdropUrl, id, true, episodeSlug, searchQuery, contentType)
 

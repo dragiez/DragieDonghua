@@ -13,7 +13,7 @@ An unofficial Android app for watching donghua (Chinese animation) with English 
 - **Premium titles** are checked before adding. Restricted titles show a popup with a link to their page on the website.
 - **Movies and series** are grouped separately in the collection. Movies support full films and numbered parts, with trailers hidden until the full release.
 - **Collection, Upcoming and History tabs**, with a featured banner and "Continue watching".
-- **Release dates from [TVmaze](https://www.tvmaze.com)**, so an episode only counts as out once it has aired. The app finds each show on TVmaze and lines up the site's episode numbers with TVmaze's by air date. If TVmaze doesn't list a show or a new season yet, it falls back to the site's posting date, and expects the next episode a week after the last.
+- **Release dates** come from [TVmaze](https://www.tvmaze.com) when available. If the calendar falls behind, refresh checks the newest episode’s player and uses the date on Lucifer Donghua for a full release. Weekly estimates for added shows appear only in Upcoming.
 - **Preview detection:** a PV or trailer posted ahead of an episode isn't shown as the latest episode.
 - **Every server the site lists**, turned into a direct stream: Dailymotion, Rumble, OK.ru, StreamPlay, VidHide-style hosts and others.
 - **Automatic fallback:** if a server fails, the player moves on to the next one and resumes where you were.

@@ -101,7 +101,7 @@ class Library(context: Context) {
         legacy[series.key] = old.associate { cleanNumber(it.number) to it.url }
         val episodes = mergeEpisodes(bundled, saved)
         migrateProgress(series, episodes)
-        return calendar.apply(series, episodes)
+        return calendar.apply(series, episodes, fromCache = true)
     }
 
     /** Copies watch progress from an old-site episode to the current-site episode with the same number. */

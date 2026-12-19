@@ -18,6 +18,7 @@ import org.jsoup.nodes.Document
 import java.io.IOException
 import java.net.URI
 import java.util.Locale
+import java.time.LocalDate
 
 data class Server(val label: String, val url: String) {
     val userAgent get() = if (host == "Dailymotion") CatalogSource.DESKTOP_USER_AGENT else CatalogSource.USER_AGENT
@@ -54,24 +55,28 @@ class CatalogSource(private val calendar: ReleaseCalendar) {
             .ifEmpty { throw IOException("The episode list is unavailable.") }
         calendar.refresh(series, episodes)
         val dated = calendar.apply(series, episodes)
-        val candidate = dated.latestReleased()
-        if (candidate == null) return@withContext dated
-        // A page can have a normal episode title while its player still contains only a trailer.
+        verifyLatest(dated, known, calendar.snapshot(series), series.isMovie, check = ::checkPlayer)
+    }
+
+    private suspend fun checkPlayer(candidate: Episode): PlayerStatus {
         var previewFound = false
         try {
-            for (server in servers(candidate)) {
+            val watchPage = freshPage(candidate.url)
+            requirePublicPage(watchPage)
+            val status = playerStatus(watchPage)
+            if (status != PlayerStatus.UNKNOWN) return status
+            for (server in servers(candidate, watchPage)) {
                 val video = try { resolve(server, candidate) } catch (error: Exception) {
                     if (error is kotlinx.coroutines.CancellationException) throw error
                     null
                 } ?: continue
-                if (!video.preview) return@withContext dated
+                if (!video.preview) return PlayerStatus.FULL
                 previewFound = true
             }
         } catch (error: Exception) {
             if (error is kotlinx.coroutines.CancellationException) throw error
         }
-        if (previewFound) dated.map { if (it.url == candidate.url) it.copy(confirmedPreview = true) else it }
-        else dated
+        return if (previewFound) PlayerStatus.PREVIEW else PlayerStatus.UNKNOWN
     }
 
     fun releaseDates(series: Series) = calendar.snapshot(series)
@@ -179,7 +184,10 @@ class CatalogSource(private val calendar: ReleaseCalendar) {
         .get()
 
     suspend fun servers(episode: Episode): List<Server> = withContext(Dispatchers.IO) {
-        val page = freshPage(episode.url)
+        servers(episode, freshPage(episode.url))
+    }
+
+    private suspend fun servers(episode: Episode, page: Document): List<Server> {
         requirePublicPage(page)
         // Some pages repeat the mirror selector; duplicates are removed below.
         val options = page.select("select.mirror option[value]").mapNotNull { option ->
@@ -200,7 +208,7 @@ class CatalogSource(private val calendar: ReleaseCalendar) {
         val default = page.selectFirst("#pembed")?.let(::embedUrl)
         val defaultServer = default?.takeUnless { url -> mirrors.any { it.url.mirrorKey() == url.mirrorKey() } }
             ?.let { listOf(Server("Default", it)) }.orEmpty()
-        (defaultServer + mirrors).ifEmpty { throw IOException("No servers are listed for this episode.") }
+        return (defaultServer + mirrors).ifEmpty { throw IOException("No servers are listed for this episode.") }
     }
 
     /**
@@ -402,6 +410,54 @@ class CatalogSource(private val calendar: ReleaseCalendar) {
         const val ROOT = "https://$SITE_HOST"
         const val USER_AGENT = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Mobile Safari/537.36"
         const val DESKTOP_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36"
+    }
+}
+
+internal enum class PlayerStatus { FULL, PREVIEW, UNKNOWN }
+
+internal fun playerStatus(page: Document): PlayerStatus {
+    val player = page.getElementById("pembed") ?: return PlayerStatus.UNKNOWN
+    val name = player.selectFirst("meta[itemprop=name]")?.attr("content").orEmpty()
+    if (previewTitle(name)) return PlayerStatus.PREVIEW
+    val raw = player.selectFirst("meta[itemprop=duration]")?.attr("content") ?: return PlayerStatus.UNKNOWN
+    // The site also emits P1023S, omitting the T required by ISO 8601.
+    val duration = raw.replace(Regex("""^P(?=\d+(?:\.\d+)?S$)"""), "PT")
+    val seconds = runCatching { java.time.Duration.parse(duration).seconds }.getOrNull() ?: return PlayerStatus.UNKNOWN
+    return when {
+        seconds in 1L until 120L -> PlayerStatus.PREVIEW
+        seconds >= 120L && player.selectFirst("meta[itemprop=embedUrl][content], iframe[src], video[src]") != null -> PlayerStatus.FULL
+        else -> PlayerStatus.UNKNOWN
+    }
+}
+
+/** The newest numbered listing may be a preview even if the site sorts it below the last release. */
+internal suspend fun verifyLatest(
+    dated: List<Episode>, known: List<Episode>, calendar: Map<Int, LocalDate>, movie: Boolean, today: LocalDate = LocalDate.now(),
+    check: suspend (Episode) -> PlayerStatus
+): List<Episode> {
+    val previous = known.associateBy { it.url }
+    var checkingLatest = true
+    return mergeEpisodes(emptyList(), dated).map { entry ->
+        val saved = previous[entry.url]
+        when {
+            // A pre-release page must be checked again when its date arrives.
+            entry.releaseDate?.isAfter(today) == true -> entry.copy(confirmedPreview = true)
+            !entry.isReleased(today) -> entry
+            !checkingLatest && saved?.confirmedPreview != true -> entry
+            else -> {
+                val checked = when (check(entry)) {
+                    PlayerStatus.FULL -> entry
+                    PlayerStatus.PREVIEW -> entry.copy(confirmedPreview = true)
+                    PlayerStatus.UNKNOWN -> when {
+                        saved?.confirmedPreview == true -> entry.copy(confirmedPreview = true)
+                        saved?.isReleased(today) == true || movie || calendar.containsKey(entry.number.toIntOrNull()) -> entry
+                        else -> entry.copy(airDate = "")
+                    }
+                }
+                if (checked.isReleased(today) || checked.airDate.isBlank()) checkingLatest = false
+                checked
+            }
+        }
     }
 }
 

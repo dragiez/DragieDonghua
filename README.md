@@ -1,3 +1,5 @@
+![Dragie Donghua: the Upcoming, Collection and History screens](docs/banner.png)
+
 # Dragie Donghua
 
 An unofficial Android app for watching donghua (Chinese animation) with English subtitles. It reads shows, episodes and video servers from [luciferdonghua.in](https://luciferdonghua.in) and plays them in a clean native player, without the site's ads, pop-ups and redirects.
@@ -80,7 +82,7 @@ Open an issue with the show, the episode, the server name and what happened. If 
 
 - Episode dates: [TVmaze](https://www.tvmaze.com/api), CC BY-SA 4.0 (see [`release-dates-license.txt`](app/src/main/assets/release-dates-license.txt))
 - Fonts: Barlow and DM Sans, SIL Open Font License 1.1 (see [`app/src/main/assets`](app/src/main/assets))
-- Show titles, artwork and videos belong to their respective owners. The repository contains none of them: the app loads posters and banners from the site when it runs.
+- Show titles, artwork and videos belong to their respective owners. Apart from the screenshots in the banner above, the repository contains none of them: the app loads posters and banners from the site when it runs.
 
 ## License
 
